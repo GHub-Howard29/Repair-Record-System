@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRepairRecord, getSerialNumberError, isRepairCompleted, toRepairFormValues, validateRepairCompletion, validateRepairForm } from './repairRules'
+import { buildRepairRecord, copyRepairIdentityValues, getSerialNumberError, isRepairCompleted, toRepairFormValues, validateRepairCompletion, validateRepairForm } from './repairRules'
 
 describe('製造號碼驗證', () => {
   it('接受 NIS- 加 12 碼英數字', () => {
@@ -84,6 +84,28 @@ describe('維修完成規則', () => {
       shippingFee: 0,
       partChargeAmounts: {},
     })).toEqual([])
+  })
+})
+
+describe('複製已完成維修紀錄', () => {
+  it('僅複製回送地點、製造號碼、客戶姓名及出貨日期，其餘欄位恢復新工單預設值', () => {
+    const completedRecord = buildRepairRecord({
+      receivedDate: '2026-06-15', returnLocation: '忠孝店', customerName: '王小明', serialNumber: 'NIS-1124WHXA51S7',
+      shippedDate: '2024-03-29', purchaseType: 'customer', repairDate: '2026-06-15', faultCategory: '人為因素',
+      faultPartsText: '水泵', repairContent: '既有維修內容', note: '既有備註', includeNoteInPdf: true,
+      returnedDate: '2026-06-20', inspectionFee: 500, shippingFee: 100, partChargeAmounts: { 水泵: 300 },
+    })
+
+    const copied = copyRepairIdentityValues(completedRecord, '2026-12-14')
+
+    expect(copied).toEqual({
+      receivedDate: '2026-12-14', returnLocation: '忠孝店', customerName: '王小明',
+      serialNumber: 'NIS-1124WHXA51S7', shippedDate: '2024-03-29', purchaseType: '',
+      repairDate: '', faultCategory: '', faultPartsText: '', repairContent: '', note: '',
+      includeNoteInPdf: false, returnedDate: '', inspectionFee: 0, shippingFee: 0, partChargeAmounts: {},
+    })
+    expect(completedRecord.returnedDate).toBe('2026-06-20')
+    expect(completedRecord.attachments).toEqual([])
   })
 })
 

@@ -26,6 +26,7 @@ import {
 } from './features/sync/syncQueue'
 import {
   buildRepairRecord,
+  copyRepairIdentityValues,
   getSerialNumberError,
   getRepairStatusLabel,
   hasOpenRepairWithSerial,
@@ -563,6 +564,28 @@ function App() {
     }
 
     startNewRecord()
+  }
+
+  function copyCompletedRecord(record: RepairRecord) {
+    if (!isRepairCompleted(record)) {
+      setMessage('僅能複製已完成的維修紀錄。')
+      return
+    }
+
+    if (hasUnsavedChanges) {
+      setMessage('請先儲存或放棄目前表單的未儲存內容，再複製歷史工單。')
+      return
+    }
+
+    setMobileView('editor')
+    setSelectedId(null)
+    setForm(copyRepairIdentityValues(record, toRepairFormValues().receivedDate))
+    setDraftAttachments([])
+    setMessage('已複製回送地點、製造號碼、客戶姓名及出貨日期；請填寫本次維修資料後儲存。')
+    setAttachmentMessage('可先加入本次維修照片；不會複製歷史工單附件。')
+    setExportSelectionMode(null)
+    setPreviewAttachment(null)
+    setDateNavigationError(null)
   }
 
   function editRecord(record: RepairRecord) {
@@ -1416,6 +1439,11 @@ function App() {
               <h2>{selectedRecord?.serialNumber || '新增維修紀錄'}</h2>
             </div>
             <div className="editor-actions">
+              {selectedRecord && completed ? (
+                <button type="button" className="ghost-action" onClick={() => copyCompletedRecord(selectedRecord)} disabled={operationInProgress}>
+                  複製
+                </button>
+              ) : null}
               <button type="button" className="ghost-action" onClick={requestNewRecord}>
                 新增
               </button>

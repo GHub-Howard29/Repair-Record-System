@@ -126,6 +126,27 @@ export function toRepairFormValues(record?: RepairRecord): RepairFormValues {
   }
 }
 
+export function copyRepairIdentityValues(record: RepairRecord, receivedDate: string): RepairFormValues {
+  return {
+    receivedDate,
+    returnLocation: record.returnLocation,
+    customerName: record.customerName,
+    serialNumber: record.serialNumber,
+    shippedDate: record.shippedDate,
+    purchaseType: '',
+    repairDate: '',
+    faultCategory: '',
+    faultPartsText: '',
+    repairContent: '',
+    note: '',
+    includeNoteInPdf: false,
+    returnedDate: '',
+    inspectionFee: 0,
+    shippingFee: 0,
+    partChargeAmounts: {},
+  }
+}
+
 export function getSerialNumberError(serialNumber: string): string | null {
   if (!serialNumber.trim()) {
     return '請填寫製造號碼。'
