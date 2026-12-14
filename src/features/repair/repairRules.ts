@@ -126,6 +126,10 @@ export function toRepairFormValues(record?: RepairRecord): RepairFormValues {
   }
 }
 
+export function isCompletedRepairHistoryTarget(record: Pick<RepairRecord, 'returnedDate'>): boolean {
+  return isRepairCompleted(record)
+}
+
 export function copyRepairIdentityValues(record: RepairRecord, receivedDate: string): RepairFormValues {
   return {
     receivedDate,

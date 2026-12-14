@@ -28,6 +28,7 @@ import {
   buildRepairRecord,
   copyRepairIdentityValues,
   getSerialNumberError,
+  isCompletedRepairHistoryTarget,
   getRepairStatusLabel,
   hasOpenRepairWithSerial,
   isRepairCompleted,
@@ -202,8 +203,14 @@ function DateField({
 }
 
 function App() {
+  const historyRecordId = new URLSearchParams(window.location.search).get('historyRecord')
+  const isHistoryViewer = Boolean(historyRecordId)
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null)
   const [showInstallPrompt, setShowInstallPrompt] = useState(() => {
+    if (isHistoryViewer) {
+      return false
+    }
+
     const standaloneMedia = window.matchMedia('(display-mode: standalone)').matches
     const navigatorStandalone = (navigator as Navigator & { standalone?: boolean }).standalone
 
@@ -219,6 +226,19 @@ function App() {
   const [syncTasks, setSyncTasks] = useState<SyncTask[]>(() => loadSyncQueue())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedRecord = records.find((record) => record.id === selectedId)
+  const [isLoadingRecords, setIsLoadingRecords] = useState(true)
+  const historyRecord = historyRecordId ? records.find((record) => record.id === historyRecordId) : undefined
+  const isValidHistoryView = Boolean(historyRecord && isCompletedRepairHistoryTarget(historyRecord))
+  const historyChargeSummaryItems = historyRecord ? buildChargeSummaryItems(historyRecord.charges) : []
+  const historyViewError = !isHistoryViewer
+    ? ''
+    : isLoadingRecords
+      ? '正在載入已完成工單…'
+      : !historyRecord
+        ? '找不到這筆維修紀錄，或你沒有檢視權限。'
+        : !isCompletedRepairHistoryTarget(historyRecord)
+          ? '此連結僅提供已完成維修工單的唯讀檢視。'
+          : ''
   const [form, setForm] = useState<RepairFormValues>(() => toRepairFormValues())
   const [draftAttachments, setDraftAttachments] = useState<RepairAttachment[]>([])
   const [dateNavigationError, setDateNavigationError] = useState<{ fieldName: string; message: string } | null>(null)
@@ -233,7 +253,6 @@ function App() {
   const [mobileView, setMobileView] = useState<'records' | 'editor' | 'details'>('records')
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [isScrollToTopVisible, setIsScrollToTopVisible] = useState(() => window.scrollY > 0)
-  const [isLoadingRecords, setIsLoadingRecords] = useState(true)
   const [isMutating, setIsMutating] = useState(false)
   const [isSyncing, setIsSyncing] = useState(false)
   const [message, setMessage] = useState(
@@ -363,9 +382,25 @@ function App() {
         return
       }
 
+      if (isHistoryViewer && (!isFirebaseConfigured() || user.provider !== 'google')) {
+        setRecords([])
+        setIsLoadingRecords(false)
+        return
+      }
+
       setIsLoadingRecords(true)
       try {
         const cloudRecords = await repairRecordService.list()
+        if (isHistoryViewer) {
+          const historyTarget = cloudRecords.find((record) => record.id === historyRecordId)
+          if (!ignore && historyTarget && isCompletedRepairHistoryTarget(historyTarget)) {
+            setRecords([historyTarget])
+            setSelectedId(historyTarget.id)
+            setForm(toRepairFormValues(historyTarget))
+          }
+          return
+        }
+
         const localRecords = await localRepairRecordService.list()
         const recordsById = new Map(cloudRecords.map((record) => [record.id, record]))
         const queuedTasks = loadSyncQueue()
@@ -406,7 +441,11 @@ function App() {
         }
       } catch (error) {
         if (!ignore) {
-          setRecords(await localRepairRecordService.list())
+          if (isHistoryViewer) {
+            setRecords([])
+          } else {
+            setRecords(await localRepairRecordService.list())
+          }
           setMessage(error instanceof Error ? error.message : '資料載入失敗，請稍後再試。')
         }
       } finally {
@@ -421,10 +460,10 @@ function App() {
     return () => {
       ignore = true
     }
-  }, [user])
+  }, [historyRecordId, isHistoryViewer, user])
 
   useEffect(() => {
-    if (!user || !isFirebaseConfigured()) {
+    if (isHistoryViewer || !user || !isFirebaseConfigured()) {
       return
     }
 
@@ -450,9 +489,13 @@ function App() {
       },
       (error) => setSyncMessage(`即時同步失敗：${error.message}`),
     )
-  }, [selectedId, user])
+  }, [isHistoryViewer, selectedId, user])
 
   useEffect(() => {
+    if (isHistoryViewer) {
+      return
+    }
+
     const standaloneMedia = window.matchMedia('(display-mode: standalone)')
     const navigatorStandalone = (navigator as Navigator & { standalone?: boolean }).standalone
     const dismissed = isInstallPromptDismissed(localStorage.getItem(PWA_INSTALL_DISMISS_STORAGE_KEY))
@@ -486,7 +529,7 @@ function App() {
       window.removeEventListener('appinstalled', hideInstalledPrompt)
       standaloneMedia.removeEventListener('change', updateStandaloneMode)
     }
-  }, [])
+  }, [isHistoryViewer])
 
   useEffect(() => {
     const updateScrollToTopVisibility = () => setIsScrollToTopVisible(window.scrollY > 0)
@@ -497,6 +540,10 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (isHistoryViewer) {
+      return
+    }
+
     const retryWhenOnline = () => {
       if (loadSyncQueue().length > 0) {
         void runSyncQueue()
@@ -506,7 +553,7 @@ function App() {
     window.addEventListener('online', retryWhenOnline)
 
     return () => window.removeEventListener('online', retryWhenOnline)
-  }, [])
+  }, [isHistoryViewer])
 
   useEffect(() => {
     if (user || !isGoogleAuthConfigured() || !googleButtonRef.current) {
@@ -564,6 +611,16 @@ function App() {
     }
 
     startNewRecord()
+  }
+
+  function openCompletedRecord(record: RepairRecord) {
+    if (!isCompletedRepairHistoryTarget(record)) {
+      return
+    }
+
+    const url = new URL(window.location.href)
+    url.searchParams.set('historyRecord', record.id)
+    window.open(url.toString(), '_blank', 'noopener,noreferrer')
   }
 
   function copyCompletedRecord(record: RepairRecord) {
@@ -1173,10 +1230,14 @@ function App() {
       <main className="login-shell">
         <section className="login-panel">
           <p className="eyebrow">Repair Record System</p>
-          <h1>開心農場維修紀錄系統</h1>
-          <p className="auth-hint">{authMessage}</p>
-          {isGoogleAuthConfigured() ? (
+          <h1>{isHistoryViewer ? '維修紀錄唯讀檢視' : '開心農場維修紀錄系統'}</h1>
+          <p className="auth-hint">{isHistoryViewer ? '請使用具備 Firestore 讀取權限的 Google 帳號登入。' : authMessage}</p>
+          {isHistoryViewer && !isFirebaseConfigured() ? (
+            <p className="auth-hint">此檢視頁未啟用 Firebase / Google 登入，因此無法讀取工單。</p>
+          ) : isGoogleAuthConfigured() ? (
             <div className="google-button-wrap" ref={googleButtonRef} />
+          ) : isHistoryViewer ? (
+            <p className="auth-hint">此檢視頁未啟用 Firebase / Google 登入，因此無法讀取工單。</p>
           ) : (
             <button type="button" className="primary-action" onClick={handleLogin}>
               使用本機開發登入
@@ -1188,22 +1249,22 @@ function App() {
   }
 
   return (
-    <main className="app-shell">
+    <main className={isHistoryViewer ? 'app-shell history-viewer-shell' : 'app-shell'}>
       <header className="app-header">
-        <button
+        {!isHistoryViewer && <button
           type="button"
           className="menu-action"
           aria-label="開啟功能選單"
           onClick={() => setIsMobileMenuOpen(true)}
         >
           ☰
-        </button>
+        </button>}
         <div className="header-title">
-          <h1>維修紀錄工作台</h1>
+          <h1>{isHistoryViewer ? '維修紀錄唯讀檢視' : '維修紀錄工作台'}</h1>
           {isLoadingRecords ? <span className="loading-status">載入中</span> : null}
         </div>
         <div className="header-actions">
-          <div className="desktop-account-actions">
+          {!isHistoryViewer && <div className="desktop-account-actions">
             {user.picture ? <img className="avatar" src={user.picture} alt="" /> : null}
             <button type="button" className="ghost-action" onClick={() => requestExit('logout')}>
               登出
@@ -1211,14 +1272,14 @@ function App() {
             <button type="button" className="ghost-action close-app-action" onClick={() => requestExit('close')}>
               <span aria-hidden="true">×</span> 關閉 APP
             </button>
-          </div>
-          <button type="button" className="ghost-action mobile-close-app-action" onClick={() => requestExit('close')}>
+          </div>}
+          {!isHistoryViewer && <button type="button" className="ghost-action mobile-close-app-action" onClick={() => requestExit('close')}>
             <span aria-hidden="true">×</span> 關閉 APP
-          </button>
+          </button>}
         </div>
       </header>
 
-      {showInstallPrompt ? (
+      {!isHistoryViewer && showInstallPrompt ? (
         <div className="pwa-install-overlay">
           <button
             type="button"
@@ -1267,8 +1328,8 @@ function App() {
         </div>
       ) : null}
 
-      {isMobileMenuOpen ? <button type="button" className="mobile-menu-backdrop" aria-label="關閉功能選單" onClick={() => setIsMobileMenuOpen(false)} /> : null}
-      <nav className={isMobileMenuOpen ? 'mobile-menu open' : 'mobile-menu'} aria-label="功能選單">
+      {!isHistoryViewer && isMobileMenuOpen ? <button type="button" className="mobile-menu-backdrop" aria-label="關閉功能選單" onClick={() => setIsMobileMenuOpen(false)} /> : null}
+      {!isHistoryViewer && <nav className={isMobileMenuOpen ? 'mobile-menu open' : 'mobile-menu'} aria-label="功能選單">
         <div className="mobile-menu-heading">功能選單</div>
         <button type="button" onClick={requestNewRecord}>
           新增維修紀錄
@@ -1284,10 +1345,10 @@ function App() {
           <span>{user.name}</span>
           <button type="button" className="ghost-action" onClick={() => requestExit('logout')}>登出</button>
         </div>
-      </nav>
+      </nav>}
 
       <div className="workspace-grid">
-        <aside className={mobileView === 'records' ? 'record-list mobile-panel mobile-active' : 'record-list mobile-panel'} aria-label="維修紀錄列表">
+        {!isHistoryViewer && <aside className={mobileView === 'records' ? 'record-list mobile-panel mobile-active' : 'record-list mobile-panel'} aria-label="維修紀錄列表">
           <section className="record-statistics" aria-label="維修紀錄統計">
             <h2>維修紀錄統計</h2>
             <div className="stats-row">
@@ -1420,7 +1481,13 @@ function App() {
               <ul className="history-list">
                 {serialHistory.map((record) => (
                   <li key={record.id}>
-                    <strong>送回日期：{record.returnedDate || '尚未送回'}</strong>
+                    {isCompletedRepairHistoryTarget(record) ? (
+                      <a className="history-record-link" href={`?historyRecord=${encodeURIComponent(record.id)}`} target="_blank" rel="noopener noreferrer" onClick={(event) => { event.preventDefault(); openCompletedRecord(record) }}>
+                        送回日期：{record.returnedDate}
+                      </a>
+                    ) : (
+                      <strong>送回日期：{record.returnedDate || '尚未送回'}</strong>
+                    )}
                     <span>收費項目：{getHistoryChargeSummary(record)}</span>
                     <span>收費總額：{sumCharges(record.charges).toLocaleString()} 元</span>
                   </li>
@@ -1430,42 +1497,95 @@ function App() {
               <p className="empty-state">新維修表單輸入製造號碼並儲存後，會顯示相同設備的歷史維修摘要。</p>
             )}
           </section>
-        </aside>
+        </aside>}
 
         <section className={mobileView === 'editor' ? 'editor-panel mobile-panel mobile-active' : 'editor-panel mobile-panel'}>
-          <div className="panel-heading">
-            <div>
-              {selectedRecord ? <p className="eyebrow">{getRepairStatusLabel(selectedRecord)}</p> : null}
-              <h2>{selectedRecord?.serialNumber || '新增維修紀錄'}</h2>
-            </div>
-            <div className="editor-actions">
-              {selectedRecord && completed ? (
-                <button type="button" className="ghost-action" onClick={() => copyCompletedRecord(selectedRecord)} disabled={operationInProgress}>
-                  複製
-                </button>
-              ) : null}
-              <button type="button" className="ghost-action" onClick={requestNewRecord}>
-                新增
-              </button>
-              <button type="button" className="primary-action" onClick={() => void saveRecord()} disabled={completed || operationInProgress}>
-                {operationInProgress ? '處理中…' : '儲存'}
-              </button>
-            </div>
-          </div>
-
-          <p
-            className={
-              message.includes('送回日期已填寫')
-                ? 'notice completion-warning'
-                : message.includes('不可') || message.includes('請完成') || message.includes('尚未儲存')
-                  ? 'notice warning'
-                  : 'notice'
-            }
-          >
-            {message}
-          </p>
-
-          <form className="repair-form" onSubmit={(event) => event.preventDefault()} onKeyDown={moveToNextFormField}>
+          {isHistoryViewer ? (
+            !isValidHistoryView ? (
+              <div className="panel-heading">
+                <h2>維修紀錄檢視</h2>
+                <button type="button" className="ghost-action" onClick={() => window.close()}>關閉檢視</button>
+                <p className="notice">{historyViewError}</p>
+              </div>
+            ) : (
+              <>
+                <div className="panel-heading">
+                  <div>
+                    <p className="eyebrow">已完成工單 · 唯讀檢視</p>
+                    <h2>{historyRecord?.serialNumber}</h2>
+                  </div>
+                  <button type="button" className="ghost-action" onClick={() => window.close()}>關閉檢視</button>
+                </div>
+                <p className="notice">已完成工單唯讀檢視。</p>
+                <form className="repair-form" onSubmit={(event) => event.preventDefault()}>
+                  <fieldset disabled className="history-view-fields">
+                    {historyRecord ? (
+                      <>
+                        <label>收到日期<input value={historyRecord.receivedDate} readOnly /></label>
+                        <label>回送地點<input value={historyRecord.returnLocation} readOnly /></label>
+                        <label>製造號碼<input value={historyRecord.serialNumber} readOnly /></label>
+                        <label>客戶姓名<input value={historyRecord.customerName} readOnly /></label>
+                        <label>出貨日期<input value={historyRecord.shippedDate} readOnly /></label>
+                        <label>機器屬性<input value={getPurchaseTypeLabel(historyRecord.purchaseType)} readOnly /></label>
+                        <label>維修日期<input value={historyRecord.repairDate} readOnly /></label>
+                        <label>故障分類<input value={historyRecord.faultCategory} readOnly /></label>
+                        <label>保固期判斷<input value={getWarrantyStatus(historyRecord.receivedDate, historyRecord.shippedDate)} readOnly /></label>
+                        <label>故障零件<input value={historyRecord.faultParts.join('、')} readOnly /></label>
+                        {historyChargeSummaryItems.map((charge) => (
+                          <label key={charge.id}>{charge.label}<input value={typeof charge.amount === 'number' ? charge.amount.toLocaleString() : charge.amount} readOnly /></label>
+                        ))}
+                        <label>送回日期<input value={historyRecord.returnedDate} readOnly /></label>
+                        <label className="wide-field">維修內容<textarea value={historyRecord.repairContent} readOnly rows={4} /></label>
+                        <label className="wide-field">備註<textarea value={historyRecord.note} readOnly rows={3} /></label>
+                      </>
+                    ) : null}
+                  </fieldset>
+                </form>
+                {historyRecord?.attachments.length ? (
+                  <section className="attachment-section">
+                    <h2>附件</h2>
+                    <ul className="attachment-list">
+                      {historyRecord.attachments.map((attachment, index) => (
+                        <li key={attachment.id}>
+                          {getAttachmentPreviewUrl(attachment) ? (
+                            <a href={getAttachmentPreviewUrl(attachment)} target="_blank" rel="noopener noreferrer">
+                              <img src={getAttachmentPreviewUrl(attachment)} alt={attachment.label || getAttachmentLabel(index)} />
+                            </a>
+                          ) : null}
+                          <span>{attachment.label || getAttachmentLabel(index)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+              </>
+            )
+          ) : (
+            <>
+              <div className="panel-heading">
+                <div>
+                  {selectedRecord ? <p className="eyebrow">{getRepairStatusLabel(selectedRecord)}</p> : null}
+                  <h2>{selectedRecord?.serialNumber || '新增維修紀錄'}</h2>
+                </div>
+                <div className="editor-actions">
+                  {selectedRecord && completed ? (
+                    <button type="button" className="ghost-action" onClick={() => copyCompletedRecord(selectedRecord)} disabled={operationInProgress}>複製</button>
+                  ) : null}
+                  <button type="button" className="ghost-action" onClick={requestNewRecord}>新增</button>
+                  <button type="button" className="primary-action" onClick={() => void saveRecord()} disabled={completed || operationInProgress}>
+                    {operationInProgress ? '處理中…' : '儲存'}
+                  </button>
+                </div>
+              </div>
+              <p className={
+                message.includes('送回日期已填寫')
+                  ? 'notice completion-warning'
+                  : message.includes('不可') || message.includes('請完成') || message.includes('尚未儲存')
+                    ? 'notice warning'
+                    : 'notice'
+              }>{message}</p>
+              <form className="repair-form" onSubmit={(event) => event.preventDefault()} onKeyDown={moveToNextFormField}>
+                <fieldset disabled={completed} className="history-view-fields">
             <label>
               收到日期 *
               <DateField
@@ -1684,8 +1804,11 @@ function App() {
                 匯出 PDF 時包含備註
               </label>
             </label>
-          </form>
-          <section className="attachment-section">
+                </fieldset>
+              </form>
+              </>
+              )}
+              {!isHistoryViewer && <section className="attachment-section">
             <h2>附件</h2>
             <p className={attachmentMessage.includes('不可') || attachmentMessage.includes('僅支援') ? 'mini-notice warning' : 'mini-notice'}>
               {attachmentMessage}
@@ -1811,10 +1934,10 @@ function App() {
                 <p className="empty-state">儲存後會產生檢修測試費、運費與零件費用。</p>
               )}
             </section>
-          </section>
+          </section>}
         </section>
 
-        <aside className={mobileView === 'details' ? 'side-panel mobile-panel mobile-active' : 'side-panel mobile-panel'}>
+        {!isHistoryViewer && <aside className={mobileView === 'details' ? 'side-panel mobile-panel mobile-active' : 'side-panel mobile-panel'}>
           <section className="charge-summary desktop-charge-summary">
             <h2>收費摘要</h2>
             {selectedRecord ? (
@@ -1837,7 +1960,7 @@ function App() {
             )}
           </section>
 
-          <section className="sync-section">
+          {!isHistoryViewer && <section className="sync-section">
             <h2>同步狀態</h2>
             {syncSummary.total === 0 ? (
               <p className="mini-notice">所有資料已同步。</p>
@@ -1850,9 +1973,9 @@ function App() {
                 {syncSummary.failed > 0 ? (
                   <p className="mini-notice warning">同步未完成，請確認提示內容後再次同步。</p>
                 ) : null}
-                <button type="button" className="secondary-action" disabled={isSyncing} onClick={() => void runSyncQueue(true)}>
+                {!isHistoryViewer ? <button type="button" className="secondary-action" disabled={isSyncing} onClick={() => void runSyncQueue(true)}>
                   {isSyncing ? '同步中…' : syncSummary.failed > 0 ? '再次同步' : '立即同步'}
-                </button>
+                </button> : null}
                 <ul className="sync-list">
                   {syncPlan.map((item) => (
                     <li key={item.target}>
@@ -1863,15 +1986,36 @@ function App() {
                 </ul>
               </>
             )}
-          </section>
+          </section>}
 
           <section className="desktop-history-section">
             <h2>維修歷史</h2>
-            {selectedRecord && serialHistory.length > 0 ? (
+            {isHistoryViewer ? (
+              isValidHistoryView && selectedRecord ? (
+                <p className="mini-notice">此頁為已完成工單唯讀檢視。</p>
+              ) : (
+                <p className="mini-notice warning">{historyViewError || '找不到這筆已完成維修工單。'}</p>
+              )
+            ) : selectedRecord && serialHistory.length > 0 ? (
               <ul className="history-list">
                 {serialHistory.map((record) => (
                   <li key={record.id}>
-                    <strong>送回日期：{record.returnedDate || '尚未送回'}</strong>
+                    {isCompletedRepairHistoryTarget(record) ? (
+                      <a
+                        className="history-record-link"
+                        href={`?historyRecord=${encodeURIComponent(record.id)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(event) => {
+                          event.preventDefault()
+                          openCompletedRecord(record)
+                        }}
+                      >
+                        送回日期：{record.returnedDate}
+                      </a>
+                    ) : (
+                      <strong>送回日期：{record.returnedDate || '尚未送回'}</strong>
+                    )}
                     <span>收費項目：{getHistoryChargeSummary(record)}</span>
                     <span>收費總額：{sumCharges(record.charges).toLocaleString()} 元</span>
                   </li>
@@ -1882,7 +2026,7 @@ function App() {
             )}
           </section>
 
-        </aside>
+        </aside>}
       </div>
       {isScrollToTopVisible ? (
         <button
@@ -1895,7 +2039,7 @@ function App() {
           <span aria-hidden="true">↑</span>
         </button>
       ) : null}
-      {previewAttachment && getAttachmentPreviewUrl(previewAttachment) ? (
+      {!isHistoryViewer && previewAttachment && getAttachmentPreviewUrl(previewAttachment) ? (
         <div className="preview-dialog" role="dialog" aria-modal="true" aria-label="附件預覽">
           <button type="button" className="preview-backdrop" onClick={() => setPreviewAttachment(null)} aria-label="關閉預覽" />
           <div className="preview-content">

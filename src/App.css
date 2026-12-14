@@ -464,6 +464,32 @@ body,
   margin-top: 8px;
 }
 
+.history-record-link {
+  width: fit-content;
+  color: #276749;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.history-record-link:focus-visible {
+  outline: 2px solid #2f855a;
+  outline-offset: 2px;
+}
+
+.history-view-fields {
+  display: contents;
+}
+
+.history-viewer-shell .workspace-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.history-viewer-shell .editor-panel {
+  width: min(100%, 1040px);
+  margin: 0 auto;
+}
+
 .record-item {
   width: 100%;
   display: grid;

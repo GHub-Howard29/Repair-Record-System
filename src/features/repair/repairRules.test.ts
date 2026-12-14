@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRepairRecord, copyRepairIdentityValues, getSerialNumberError, isRepairCompleted, toRepairFormValues, validateRepairCompletion, validateRepairForm } from './repairRules'
+import { buildRepairRecord, copyRepairIdentityValues, getSerialNumberError, isCompletedRepairHistoryTarget, isRepairCompleted, toRepairFormValues, validateRepairCompletion, validateRepairForm } from './repairRules'
 
 describe('製造號碼驗證', () => {
   it('接受 NIS- 加 12 碼英數字', () => {
@@ -84,6 +84,13 @@ describe('維修完成規則', () => {
       shippingFee: 0,
       partChargeAmounts: {},
     })).toEqual([])
+  })
+})
+
+describe('維修歷史檢視', () => {
+  it('僅允許已完成工單成為歷史檢視目標', () => {
+    expect(isCompletedRepairHistoryTarget({ returnedDate: '2026-07-07' })).toBe(true)
+    expect(isCompletedRepairHistoryTarget({ returnedDate: '' })).toBe(false)
   })
 })
 
