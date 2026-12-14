@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_PART_CHARGES } from './repairOptions'
 import { buildRepairRecord, copyRepairIdentityValues, getSerialNumberError, isCompletedRepairHistoryTarget, isRepairCompleted, toRepairFormValues, validateRepairCompletion, validateRepairForm } from './repairRules'
 
 describe('製造號碼驗證', () => {
@@ -87,6 +88,50 @@ describe('維修完成規則', () => {
   })
 })
 
+describe('故障零件預設收費', () => {
+  it('只為指定零件設定預設金額', () => {
+    expect(DEFAULT_PART_CHARGES).toEqual({
+      水泵: 500,
+      電源供應器: 400,
+      燈盤: 1200,
+      底部電路板: 500,
+    })
+  })
+
+  it('勾選零件時預設金額可成為表單預覽及儲存金額，手動修改也會保留', () => {
+    const values = {
+      receivedDate: '2026-12-14', returnLocation: '台北', customerName: '',
+      serialNumber: 'NIS-12AB34CD56EF', shippedDate: '', purchaseType: '',
+      repairDate: '', faultCategory: '', faultPartsText: '水泵，電源供應器，連結桿',
+      repairContent: '', note: '', includeNoteInPdf: false, returnedDate: '',
+      inspectionFee: 0, shippingFee: 0,
+      partChargeAmounts: { ...DEFAULT_PART_CHARGES, 連結桿: 0 },
+    } satisfies Parameters<typeof buildRepairRecord>[0]
+    const preview = buildRepairRecord(values)
+
+    expect(preview.charges.map(({ label, amount }) => [label, amount])).toEqual([
+      ['檢修測試費', 0], ['運費', 0], ['水泵', 500], ['電源供應器', 400], ['連結桿', 0],
+    ])
+    expect(buildRepairRecord({ ...values, partChargeAmounts: { ...values.partChargeAmounts, 水泵: 650 } })
+      .charges.find((charge) => charge.label === '水泵')?.amount).toBe(650)
+  })
+
+  it('取消勾選後不會把已取消零件計入收費', () => {
+    const values = {
+      receivedDate: '2026-12-14', returnLocation: '台北', customerName: '',
+      serialNumber: 'NIS-12AB34CD56EF', shippedDate: '', purchaseType: '',
+      repairDate: '', faultCategory: '', faultPartsText: '水泵，燈盤',
+      repairContent: '', note: '', includeNoteInPdf: false, returnedDate: '',
+      inspectionFee: 0, shippingFee: 0,
+      partChargeAmounts: { 水泵: 500, 燈盤: 1200 },
+    } satisfies Parameters<typeof buildRepairRecord>[0]
+    const unchecked = buildRepairRecord({ ...values, faultPartsText: '水泵' })
+
+    expect(unchecked.charges.map(({ label }) => label)).toEqual(['檢修測試費', '運費', '水泵'])
+    expect(unchecked.charges.reduce((total, charge) => total + charge.amount, 0)).toBe(500)
+  })
+})
+
 describe('維修歷史檢視', () => {
   it('僅允許已完成工單成為歷史檢視目標', () => {
     expect(isCompletedRepairHistoryTarget({ returnedDate: '2026-07-07' })).toBe(true)
@@ -120,14 +165,14 @@ describe('零件欄位排序', () => {
   it('依核取方塊固定順序建立零件收費欄位', () => {
     const values = {
       receivedDate: '2026-07-17', returnLocation: '台北', customerName: '', serialNumber: 'NIS-12AB34CD56EF',
-      shippedDate: '', purchaseType: '', repairDate: '', faultCategory: '', faultPartsText: '燈盤，水泵，控制板',
+      shippedDate: '', purchaseType: '', repairDate: '', faultCategory: '', faultPartsText: '燈盤，水泵，電源供應器',
       repairContent: '', note: '', includeNoteInPdf: false, returnedDate: '', inspectionFee: 0, shippingFee: 0,
-      partChargeAmounts: { 水泵: 100, 控制板: 200, 燈盤: 300 },
+      partChargeAmounts: { 水泵: 100, 電源供應器: 200, 燈盤: 300 },
     } as const
     const repairRecord = buildRepairRecord(values)
 
-    expect(repairRecord.faultParts).toEqual(['水泵', '控制板', '燈盤'])
-    expect(repairRecord.charges.map(({ label }) => label)).toEqual(['檢修測試費', '運費', '水泵', '控制板', '燈盤'])
+    expect(repairRecord.faultParts).toEqual(['水泵', '電源供應器', '燈盤'])
+    expect(repairRecord.charges.map(({ label }) => label)).toEqual(['檢修測試費', '運費', '水泵', '電源供應器', '燈盤'])
     expect(toRepairFormValues({ ...repairRecord, faultParts: ['燈盤', '水泵'] }).faultPartsText).toBe('水泵，燈盤')
   })
 })

@@ -54,7 +54,7 @@ import {
   validateAttachmentFile,
 } from './features/attachment/attachmentRules'
 import { runWithMinimumLock } from './features/attachment/attachmentDeleteLock'
-import { ATTACHMENT_DESCRIPTIONS, DEFAULT_FAULT_CATEGORIES, DEFAULT_FAULT_PARTS, sortFaultPartsByOptionOrder } from './features/repair/repairOptions'
+import { ATTACHMENT_DESCRIPTIONS, DEFAULT_FAULT_CATEGORIES, DEFAULT_FAULT_PARTS, DEFAULT_PART_CHARGES, sortFaultPartsByOptionOrder } from './features/repair/repairOptions'
 import { filterRepairRecords, hasRecordSearchFilters } from './features/search/recordSearch'
 import { getPurchaseTypeLabel } from './features/repair/purchaseType'
 import { getWarrantyStatus, isValidIsoDate } from './features/warranty/warranty'
@@ -280,7 +280,8 @@ function App() {
     [form.faultPartsText],
   )
   const attachmentList = selectedRecord ? selectedRecord.attachments : draftAttachments
-  const chargeSummaryItems = selectedRecord ? buildChargeSummaryItems(selectedRecord.charges) : []
+  const previewRecord = useMemo(() => buildRepairRecord(form, selectedRecord), [form, selectedRecord])
+  const chargeSummaryItems = buildChargeSummaryItems(previewRecord.charges)
   const savedForm = useMemo(
     () => toRepairFormValues(selectedRecord),
     [selectedRecord],
@@ -722,10 +723,21 @@ function App() {
   }
 
   function toggleFaultPart(part: string) {
-    const nextParts = formFaultParts.includes(part)
+    const isSelected = formFaultParts.includes(part)
+    const nextParts = isSelected
       ? formFaultParts.filter((item) => item !== part)
       : [...formFaultParts, part]
-    updateForm('faultPartsText', sortFaultPartsByOptionOrder(nextParts).join('，'))
+
+    setForm((current) => ({
+      ...current,
+      faultPartsText: sortFaultPartsByOptionOrder(nextParts).join('，'),
+      partChargeAmounts: isSelected
+        ? current.partChargeAmounts
+        : {
+            ...current.partChargeAmounts,
+            [part]: current.partChargeAmounts[part] ?? DEFAULT_PART_CHARGES[part] ?? 0,
+          },
+    }))
   }
 
   function getAttachmentDescription(): string {
@@ -1915,24 +1927,18 @@ function App() {
             )}
             <section className="charge-summary mobile-charge-summary">
               <h2>收費摘要</h2>
-              {selectedRecord ? (
-                <>
-                  <ul className="charge-list">
-                    {chargeSummaryItems.map((charge) => (
-                      <li key={charge.id}>
-                        <span>{charge.label}</span>
-                        <strong>{typeof charge.amount === 'number' ? `${charge.amount.toLocaleString()} 元` : charge.amount}</strong>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="total-row">
-                    <span>維修總金額</span>
-                    <strong>{sumCharges(selectedRecord.charges).toLocaleString()} 元</strong>
-                  </div>
-                </>
-              ) : (
-                <p className="empty-state">儲存後會產生檢修測試費、運費與零件費用。</p>
-              )}
+              <ul className="charge-list">
+                {chargeSummaryItems.map((charge) => (
+                  <li key={charge.id}>
+                    <span>{charge.label}</span>
+                    <strong>{typeof charge.amount === 'number' ? `${charge.amount.toLocaleString()} 元` : charge.amount}</strong>
+                  </li>
+                ))}
+              </ul>
+              <div className="total-row">
+                <span>維修總金額</span>
+                <strong>{sumCharges(previewRecord.charges).toLocaleString()} 元</strong>
+              </div>
             </section>
           </section>}
         </section>
@@ -1940,24 +1946,18 @@ function App() {
         {!isHistoryViewer && <aside className={mobileView === 'details' ? 'side-panel mobile-panel mobile-active' : 'side-panel mobile-panel'}>
           <section className="charge-summary desktop-charge-summary">
             <h2>收費摘要</h2>
-            {selectedRecord ? (
-              <>
-                <ul className="charge-list">
-                  {chargeSummaryItems.map((charge) => (
-                    <li key={charge.id}>
-                      <span>{charge.label}</span>
-                      <strong>{typeof charge.amount === 'number' ? `${charge.amount.toLocaleString()} 元` : charge.amount}</strong>
-                    </li>
-                  ))}
-                </ul>
-                <div className="total-row">
-                  <span>維修總金額</span>
-                  <strong>{sumCharges(selectedRecord.charges).toLocaleString()} 元</strong>
-                </div>
-              </>
-            ) : (
-              <p className="empty-state">儲存後會產生檢修測試費、運費與零件費用。</p>
-            )}
+            <ul className="charge-list">
+              {chargeSummaryItems.map((charge) => (
+                <li key={charge.id}>
+                  <span>{charge.label}</span>
+                  <strong>{typeof charge.amount === 'number' ? `${charge.amount.toLocaleString()} 元` : charge.amount}</strong>
+                </li>
+              ))}
+            </ul>
+            <div className="total-row">
+              <span>維修總金額</span>
+              <strong>{sumCharges(previewRecord.charges).toLocaleString()} 元</strong>
+            </div>
           </section>
 
           {!isHistoryViewer && <section className="sync-section">
